@@ -25,7 +25,7 @@
       color: var(--text);
       padding: 20px;
     }
-    .wrap { max-width: 820px; margin: 0 auto; }
+    .wrap { max-width: 860px; margin: 0 auto; }
     h1 { margin: 0 0 16px; font-size: 24px; }
     .controls {
       display: flex; flex-wrap: wrap; gap: 10px;
@@ -44,8 +44,8 @@
       background: var(--card); border: 1px solid var(--border);
       border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
     }
-    .lesson.replaced { border-color: rgba(245, 158, 11, 0.55); }
-    .lesson.canceled { border-color: rgba(239, 68, 68, 0.55); opacity: 0.85; }
+    .lesson.replaced { border-color: rgba(239, 68, 68, 0.55); }
+    .lesson.canceled { border-color: rgba(239, 68, 68, 0.75); opacity: 0.9; }
     .top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
     .num { font-weight: 700; color: var(--accent); }
     .time { color: var(--muted); font-size: 13px; }
@@ -56,9 +56,26 @@
     .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
     .badge.bad { background: rgba(239, 68, 68, 0.16); color: var(--bad); }
     .items { margin-top: 8px; display: grid; gap: 6px; }
-    .item { background: var(--card-2); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+    .item { background: var(--card-2); padding: 10px 12px; border-radius: 8px; font-size: 14px; }
+    .diff-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      align-items: center;
+    }
+    @media (max-width: 640px) {
+      .diff-grid { grid-template-columns: 1fr; }
+    }
+    .old-side {
+      color: var(--muted);
+      text-decoration: line-through;
+      opacity: 0.85;
+    }
+    .new-side .sub { color: #ff6b6b; font-weight: 700; }
+    .new-side .extra { color: #d8dee9; font-size: 13px; margin-top: 2px; }
     .sub { font-weight: 600; }
     .extra { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .strike { text-decoration: line-through; color: var(--muted); }
   </style>
 </head>
 <body>
@@ -73,8 +90,9 @@
     <div id="list"></div>
   </div>
 
-  <!-- Твой файл расписания должен объявлять глобальный объект NIKA -->
   <script src="schedule.js"></script>
+  <!-- Если появится отдельный файл с заменами, подключи его строкой ниже: -->
+  <!-- <script src="exchanges.js"></script> -->
   <script>
     const DAY_SHORT = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
@@ -108,6 +126,14 @@
       }));
     }
 
+    function formatEntryText(x) {
+      const grp = x.group ? ` (${x.group})` : "";
+      const room = x.room ? `(${x.room})` : "";
+      const line1 = `${x.subject}${grp}`.trim();
+      const line2 = [x.teacher, room].filter(Boolean).join(" ");
+      return { line1, line2 };
+    }
+
     function init() {
       const nika = window.NIKA;
       const classSelect = document.getElementById("classSelect");
@@ -119,6 +145,13 @@
           "Не найден объект NIKA. Проверь, что файл schedule.js лежит рядом с index.html и объявляет NIKA.";
         return;
       }
+
+      const exchangeRoot =
+        nika.CLASS_EXCHANGE ||
+        nika.EXCHANGES ||
+        window.NIKA_EXCHANGE ||
+        window.EXCHANGES ||
+        {};
 
       const classes = nika.CLASSES || {};
       const entries = Object.entries(classes).sort((a, b) =>
@@ -138,7 +171,7 @@
         const className = (classes[classId] || "").trim();
         const dmy = toDMY(dateInput.value || "2026-12-03");
         const dt = parseDMY(dmy);
-        const jsDay = dt.getDay(); // 0=Вс, 1=Пн..6=Сб
+        const jsDay = dt.getDay();
         const weekdayNum = jsDay === 0 ? 7 : jsDay;
         const dayNames = nika.DAY_NAMES || DAY_SHORT;
         const dayTitle = dayNames[weekdayNum - 1] || DAY_SHORT[weekdayNum - 1];
@@ -163,7 +196,7 @@
         }
 
         const baseSched = ((nika.CLASS_SCHEDULE || {})[activePeriod] || {})[classId] || {};
-        const exchanges = ((nika.CLASS_EXCHANGE || {})[classId] || {})[dmy] || {};
+        const exchanges = (exchangeRoot[classId] || {})[dmy] || {};
         const times = nika.LESSON_TIMES || {};
 
         const dayBase = {};
@@ -179,7 +212,10 @@
           ...Object.keys(exchanges).filter(k => /^\d+$/.test(k)).map(Number),
         ])).sort((a, b) => a - b);
 
-        metaEl.textContent = `Класс ${className} · ${dayTitle}, ${dmy}`;
+        const hasAnyEx = Object.keys(exchanges).length > 0;
+        metaEl.textContent =
+          `Класс ${className} · ${dayTitle}, ${dmy}` +
+          (hasAnyEx ? "" : " · файл замен не подключён, показана база");
 
         if (!nums.length) {
           listEl.innerHTML = `<div class="lesson">Занятий нет.</div>`;
@@ -201,33 +237,41 @@
             statusClass = "bad";
             statusText = "Отменён";
             cardClass += " canceled";
-            const names = baseItems.map(x => x.subject).filter(Boolean).join(", ") || "Урок";
-            rowsHtml = `<div class="item"><div class="sub">${names}</div></div>`;
+            const oldText = baseItems.map(x => {
+              const f = formatEntryText(x);
+              return `${f.line1}${f.line2 ? ` (${f.line2})` : ""}`;
+            }).join(" · ") || "Урок";
+            rowsHtml = `<div class="item"><div class="strike">${oldText}</div></div>`;
           } else if (ex) {
             statusClass = "warn";
             statusText = "Замена";
             cardClass += " replaced";
             const newItems = decodeItem(ex, nika);
-            rowsHtml = newItems.map((ni, idx) => {
-              const oi = baseItems[idx] || {};
-              const grp = ni.group ? ` (${ni.group})` : "";
-              const subj = (oi.subject && oi.subject !== ni.subject)
-                ? `${oi.subject} → ${ni.subject}`
-                : ni.subject;
-              const room = (oi.room && oi.room !== ni.room)
-                ? `каб. ${oi.room} → ${ni.room}`
-                : (ni.room ? `каб. ${ni.room}` : "");
-              const teacher = (oi.teacher && oi.teacher !== ni.teacher)
-                ? `${oi.teacher} → ${ni.teacher}`
-                : ni.teacher;
-              const extra = [teacher, room].filter(Boolean).join(" · ");
-              return `<div class="item"><div class="sub">${subj}${grp}</div>${extra ? `<div class="extra">${extra}</div>` : ""}</div>`;
-            }).join("");
+            const maxLen = Math.max(baseItems.length, newItems.length);
+            const parts = [];
+            for (let idx = 0; idx < maxLen; idx++) {
+              const oi = baseItems[idx];
+              const ni = newItems[idx];
+              const oldF = oi ? formatEntryText(oi) : { line1: "—", line2: "" };
+              const newF = ni ? formatEntryText(ni) : { line1: "—", line2: "" };
+              parts.push(`
+                <div class="item diff-grid">
+                  <div class="old-side">
+                    <div class="sub">${oldF.line1}</div>
+                    ${oldF.line2 ? `<div class="extra">${oldF.line2}</div>` : ""}
+                  </div>
+                  <div class="new-side">
+                    <div class="sub">${newF.line1}</div>
+                    ${newF.line2 ? `<div class="extra">${newF.line2}</div>` : ""}
+                  </div>
+                </div>
+              `);
+            }
+            rowsHtml = parts.join("");
           } else {
             rowsHtml = baseItems.map(bi => {
-              const grp = bi.group ? ` (${bi.group})` : "";
-              const extra = [bi.teacher, bi.room ? `каб. ${bi.room}` : ""].filter(Boolean).join(" · ");
-              return `<div class="item"><div class="sub">${bi.subject}${grp}</div>${extra ? `<div class="extra">${extra}</div>` : ""}</div>`;
+              const f = formatEntryText(bi);
+              return `<div class="item"><div class="sub">${f.line1}</div>${f.line2 ? `<div class="extra">${f.line2}</div>` : ""}</div>`;
             }).join("");
           }
 
